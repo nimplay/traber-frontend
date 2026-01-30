@@ -10,8 +10,6 @@ import NativeMap from '../components/NativeMap';
 import { useAuth } from '../context/AuthContext';
 import { authService } from '../services/authService';
 
-const { width, height } = Dimensions.get('window');
-
 interface Category {
     id: string;
     name: string;
@@ -19,13 +17,27 @@ interface Category {
     color: string;
 }
 
-const SERVICES: Category[] = [
-    { id: 'all', name: 'Todos los Servicios', icon: User, color: '#95a5a6' },
-    { id: 'electric', name: 'Electricista', icon: Zap, color: '#f1c40f' },
-    { id: 'plumbing', name: 'Plomero', icon: Droplets, color: '#3498db' },
-    { id: 'mechanic', name: 'Mecánico', icon: Wrench, color: '#e74c3c' },
-    { id: 'construction', name: 'Construcción', icon: Hammer, color: '#e67e22' },
-];
+const ICON_MAP: Record<string, LucideIcon> = {
+    'electric': Zap,
+    'plumbing': Droplets,
+    'mechanic': Wrench,
+    'construction': Hammer,
+    'carpentry': Hammer,
+    'cleaning': Activity, // Using Activity as fallback if Sparkles not imported
+    'painting': Edit,
+    'all': User
+};
+
+const COLOR_MAP: Record<string, string> = {
+    'electric': '#f1c40f',
+    'plumbing': '#3498db',
+    'mechanic': '#e74c3c',
+    'construction': '#e67e22',
+    'carpentry': '#8e44ad',
+    'cleaning': '#2ecc71',
+    'painting': '#1abc9c',
+    'all': '#95a5a6'
+};
 
 export default function HomeScreen() {
     const router = useRouter();
@@ -34,17 +46,45 @@ export default function HomeScreen() {
     const mapRef = useRef<any>(null);
     const [location, setLocation] = useState<Location.LocationObject | null>(null);
     const [mapLoading, setMapLoading] = useState(true);
-    const [selectedService, setSelectedService] = useState(SERVICES[0]);
+    const [services, setServices] = useState<Category[]>([]);
+    const [selectedService, setSelectedService] = useState<Category>({ id: 'all', name: 'Todos los Servicios', icon: User, color: '#95a5a6' });
     const [isSelectorOpen, setSelectorOpen] = useState(false);
     const [isMenuOpen, setIsMenuOpen] = useState(false);
     const [mapMode, setMapMode] = useState<'providers' | 'requests'>(user?.role === 'provider' ? 'requests' : 'providers');
     const [pendingRequests, setPendingRequests] = useState<any[]>([]);
 
     useEffect(() => {
+        const fetchServices = async () => {
+            try {
+                const fetched = await authService.getServices();
+                const mapped: Category[] = [
+                    { id: 'all', name: 'Todos los Servicios', icon: User, color: '#95a5a6' },
+                    ...fetched.map((s: any) => ({
+                        id: s.slug,
+                        name: s.name,
+                        icon: ICON_MAP[s.slug] || Wrench,
+                        color: COLOR_MAP[s.slug] || '#34495e'
+                    }))
+                ];
+                setServices(mapped);
+            } catch (error) {
+                console.error("Error fetching services", error);
+            }
+        };
+        fetchServices();
+    }, []);
+
+    useEffect(() => {
         if (!authLoading && !user) {
             router.replace('/welcome');
-        } else if (user && !mapMode) {
-            setMapMode(user.role === 'provider' ? 'requests' : 'providers');
+        } else if (user) {
+            // Ensure providers start in 'requests' mode to see jobs immediately
+            if (user.role === 'provider' && mapMode === 'providers') {
+                setMapMode('requests');
+            } else if (user.role === 'client' && mapMode === 'requests') {
+                // Clients usually want to see providers
+                setMapMode('providers');
+            }
         }
     }, [user, authLoading]);
 
@@ -78,17 +118,30 @@ export default function HomeScreen() {
 
     useEffect(() => {
         const checkRequests = async () => {
-            if (user?.role === 'provider') {
-                const reqs = await authService.getUserRequests(user.id);
+            if (!user) return;
+
+            const reqs = await authService.getUserRequests(user.id);
+
+            if (user.role === 'provider') {
                 const pendingDirect = reqs.filter((r: any) =>
                     r.providerId === user.id && r.status === 'pending'
                 );
                 setPendingRequests(pendingDirect);
+            } else {
+                // Client: Check for responses to open requests
+                // A response is when an open request has a providerId assigned but is still pending acceptance
+                const newProposals = reqs.filter((r: any) =>
+                    r.clientId === user.id &&
+                    r.request_type === 'open' &&
+                    r.status === 'pending' &&
+                    r.providerId // Someone applied
+                );
+                setPendingRequests(newProposals);
             }
         };
 
         checkRequests();
-        const interval = setInterval(checkRequests, 30000); // Check every 30s
+        const interval = setInterval(checkRequests, 10000); // Check every 10s
         return () => clearInterval(interval);
     }, [user]);
 
@@ -122,7 +175,7 @@ export default function HomeScreen() {
                 <NativeMap
                     location={location}
                     mapRef={mapRef}
-                    selectedServiceId={selectedService.id}
+                    selectedServiceId={(mapMode === 'requests' && user?.role === 'provider') ? (user.type || 'all') : selectedService.id}
                     mode={mapMode}
                 />
             </View>
@@ -216,7 +269,7 @@ export default function HomeScreen() {
                     )}
                     <View style={styles.modeIndicator}>
                         <Text style={styles.modeIndicatorText}>
-                            {mapMode === 'providers' ? 'BUSCAR EXPERTOS' : 'BUSCAR TRABAJO'}
+                            {mapMode === 'providers' ? 'BUSCAR TRABAJO' : 'BUSCAR EXPERTOS'}
                         </Text>
                     </View>
                 </TouchableOpacity>
@@ -234,8 +287,15 @@ export default function HomeScreen() {
                             <Activity color="#000" size={16} />
                         </View>
                         <View style={{ flex: 1 }}>
-                            <Text style={styles.notificationTitle}>NUEVA SOLICITUD DIRECTA</Text>
-                            <Text style={styles.notificationSub}>Tienes {pendingRequests.length} servicio(s) esperando respuesta</Text>
+                            <Text style={styles.notificationTitle}>
+                                {user?.role === 'client' ? '¡NUEVA PROPUESTA RECIBIDA!' : 'NUEVA SOLICITUD DIRECTA'}
+                            </Text>
+                            <Text style={styles.notificationSub}>
+                                {user?.role === 'client'
+                                    ? `Tienes ${pendingRequests.length} profesional(es) interesado(s)`
+                                    : `Tienes ${pendingRequests.length} servicio(s) esperando respuesta`
+                                }
+                            </Text>
                         </View>
                         <ChevronDown color={Colors.dark.textMuted} size={16} style={{ transform: [{ rotate: '-90deg' }] }} />
                     </TouchableOpacity>
@@ -243,12 +303,14 @@ export default function HomeScreen() {
 
                 {/* Service Selector */}
                 <View style={[styles.selectorWrapper, { zIndex: isSelectorOpen ? 100 : 1 }]}>
-                    <Text style={styles.selectorLabel}>¿Qué necesitas hoy?</Text>
+                    <Text style={styles.selectorLabel}>
+                        {mapMode === 'requests' ? 'Trabajos Disponibles' : '¿Qué necesitas hoy?'}
+                    </Text>
 
-                    {/* Dropdown Options */}
-                    {isSelectorOpen && (
+                    {/* Dropdown Options - Only allow selection if not in restricted provider request mode */}
+                    {isSelectorOpen && !(mapMode === 'requests' && user?.role === 'provider') && (
                         <View style={styles.dropdownList}>
-                            {SERVICES.map((service) => (
+                            {services.map((service: Category) => (
                                 <TouchableOpacity
                                     key={service.id}
                                     style={styles.dropdownItem}
@@ -268,15 +330,38 @@ export default function HomeScreen() {
                     )}
 
                     <TouchableOpacity
-                        style={styles.selectorMain}
+                        style={[
+                            styles.selectorMain,
+                            (mapMode === 'requests' && user?.role === 'provider') && { opacity: 0.8, backgroundColor: '#000' }
+                        ]}
                         activeOpacity={0.9}
-                        onPress={() => setSelectorOpen(!isSelectorOpen)}
+                        onPress={() => {
+                            if (mapMode === 'requests' && user?.role === 'provider') {
+                                // No action, fixed filter
+                            } else {
+                                setSelectorOpen(!isSelectorOpen);
+                            }
+                        }}
                     >
-                        <View style={[styles.iconBox, { backgroundColor: selectedService.color }]}>
-                            <selectedService.icon color="#fff" size={24} />
-                        </View>
-                        <Text style={styles.selectorText}>{selectedService.name}</Text>
-                        <ChevronDown color={Colors.dark.textMuted} size={16} />
+                        {mapMode === 'requests' && user?.role === 'provider' ? (
+                            <>
+                                <View style={[styles.iconBox, { backgroundColor: COLOR_MAP[user.type || 'all'] || Colors.dark.primary }]}>
+                                    {React.createElement(ICON_MAP[user.type || 'all'] || Wrench, { color: "#fff", size: 24 })}
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.selectorText}>Mi Especialidad: {services.find(s => s.id === user.type)?.name || user.type || 'Todos'}</Text>
+                                    <Text style={styles.filterHint}>Filtrado automáticamente por tu perfil</Text>
+                                </View>
+                            </>
+                        ) : (
+                            <>
+                                <View style={[styles.iconBox, { backgroundColor: selectedService.color }]}>
+                                    <selectedService.icon color="#fff" size={24} />
+                                </View>
+                                <Text style={styles.selectorText}>{selectedService.name}</Text>
+                                <ChevronDown color={Colors.dark.textMuted} size={16} />
+                            </>
+                        )}
                     </TouchableOpacity>
                 </View>
 
@@ -374,6 +459,11 @@ const styles = StyleSheet.create({
         fontSize: 18,
         fontWeight: 'bold',
         flex: 1,
+    },
+    filterHint: {
+        color: Colors.dark.textMuted,
+        fontSize: 11,
+        marginTop: 2,
     },
     dropdownList: {
         position: 'absolute',

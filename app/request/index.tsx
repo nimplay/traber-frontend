@@ -1,16 +1,24 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView, Image, KeyboardAvoidingView, Platform, ActivityIndicator } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Colors } from '../../constants/Colors';
-import { ArrowLeft, Camera, DollarSign, Banknote, MapPin } from 'lucide-react-native';
+import { ArrowLeft, Camera, DollarSign, Banknote, MapPin, ChevronDown, X } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { useAuth } from '../../context/AuthContext';
 import { authService } from '../../services/authService';
 
+interface Service {
+    id: string;
+    name: string;
+    slug: string;
+    icon: string;
+}
+
 export default function RequestScreen() {
     const router = useRouter();
-    const { serviceType, providerId, requestType: initialRequestType } = useLocalSearchParams();
+    const { serviceType, providerId, requestType: initialRequestType, jobId, mode } = useLocalSearchParams();
+    const isEditMode = mode === 'edit' && !!jobId;
     const { user } = useAuth();
     const [title, setTitle] = useState('');
     const [description, setDescription] = useState('');
@@ -18,6 +26,40 @@ export default function RequestScreen() {
     const [amount, setAmount] = useState('');
     const [currency, setCurrency] = useState<'USD' | 'VES'>('USD');
     const [isSubmitting, setIsSubmitting] = useState(false);
+
+    const [services, setServices] = useState<Service[]>([]);
+    const [selectedService, setSelectedService] = useState<string>(serviceType as string || '');
+    const [isLoadingServices, setIsLoadingServices] = useState(true);
+
+    useEffect(() => {
+        const fetchServices = async () => {
+            try {
+                const fetchedServices = await authService.getServices();
+                setServices(fetchedServices);
+            } catch (error) {
+                console.error("Error fetching services", error);
+            } finally {
+                setIsLoadingServices(false);
+            }
+        };
+        fetchServices();
+    }, []);
+
+    useEffect(() => {
+        if (isEditMode) {
+            const fetchJobData = async () => {
+                const job = await authService.getJobRequestById(jobId as string);
+                if (job) {
+                    setTitle(job.title);
+                    setDescription(job.description);
+                    setAmount(job.budget_min.toString());
+                    setSelectedService(job.type);
+                    if (job.images) setImages(job.images);
+                }
+            };
+            fetchJobData();
+        }
+    }, [isEditMode, jobId]);
 
     const pickImage = async () => {
         let result = await ImagePicker.launchImageLibraryAsync({
@@ -32,13 +74,17 @@ export default function RequestScreen() {
         }
     };
 
+    const removeImage = (index: number) => {
+        setImages(images.filter((_, i) => i !== index));
+    };
+
     return (
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.container}>
             <View style={styles.header}>
                 <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
                     <ArrowLeft color="#fff" size={24} />
                 </TouchableOpacity>
-                <Text style={styles.headerTitle}>Nueva Solicitud</Text>
+                <Text style={styles.headerTitle}>{isEditMode ? 'Editar Solicitud' : 'Nueva Solicitud'}</Text>
             </View>
 
             {initialRequestType === 'direct' && (
@@ -49,6 +95,33 @@ export default function RequestScreen() {
             )}
 
             <ScrollView style={styles.content}>
+                <Text style={styles.label}>Tipo de Servicio</Text>
+                <View style={styles.servicesContainer}>
+                    {isLoadingServices ? (
+                        <ActivityIndicator color={Colors.dark.primary} />
+                    ) : (
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.serviceScroll}>
+                            {services.map((service) => (
+                                <TouchableOpacity
+                                    key={service.id}
+                                    style={[
+                                        styles.serviceChip,
+                                        selectedService === service.slug && styles.serviceChipActive
+                                    ]}
+                                    onPress={() => setSelectedService(service.slug)}
+                                >
+                                    <Text style={[
+                                        styles.serviceChipText,
+                                        selectedService === service.slug && styles.serviceChipTextActive
+                                    ]}>
+                                        {service.name}
+                                    </Text>
+                                </TouchableOpacity>
+                            ))}
+                        </ScrollView>
+                    )}
+                </View>
+
                 <Text style={styles.label}>Título de la solicitud</Text>
                 <TextInput
                     style={styles.input}
@@ -76,7 +149,12 @@ export default function RequestScreen() {
                         <Text style={styles.uploadText}>+ Foto</Text>
                     </TouchableOpacity>
                     {images.map((uri, index) => (
-                        <Image key={index} source={{ uri }} style={styles.imagePreview} />
+                        <View key={index} style={styles.imageWrapper}>
+                            <Image source={{ uri }} style={styles.imagePreview} />
+                            <TouchableOpacity style={styles.removeImageBtn} onPress={() => removeImage(index)}>
+                                <X size={12} color="#fff" />
+                            </TouchableOpacity>
+                        </View>
                     ))}
                 </ScrollView>
 
@@ -117,6 +195,10 @@ export default function RequestScreen() {
                     style={[styles.submitButton, isSubmitting && { opacity: 0.7 }]}
                     onPress={async () => {
                         if (!user || isSubmitting) return;
+                        if (!selectedService) {
+                            alert("Por favor selecciona un tipo de servicio");
+                            return;
+                        }
                         if (!title || !description || !amount) {
                             alert("Por favor rellena todos los campos");
                             return;
@@ -128,24 +210,33 @@ export default function RequestScreen() {
                             const requestData = {
                                 title,
                                 description,
-                                type: serviceType || 'all',
+                                type: selectedService,
                                 budget_min: parseFloat(amount),
                                 budget_max: parseFloat(amount) * 1.2,
                                 latitude: location.coords.latitude,
                                 longitude: location.coords.longitude,
                                 request_type: initialRequestType || 'open',
+                                images: images,
                                 providerId: providerId || null
                             };
 
-                            const result = await authService.createJobRequest(user.id, requestData);
-                            if (result) {
-                                const successMsg = initialRequestType === 'direct'
-                                    ? "¡Solicitud directa enviada! El profesional será notificado."
-                                    : "¡Solicitud publicada! Los profesionales cercanos la verán en su mapa.";
-                                alert(successMsg);
-                                router.replace('/');
+                            let result;
+                            if (isEditMode) {
+                                result = await authService.updateJobRequest(jobId as string, requestData);
                             } else {
-                                alert("Error al publicar la solicitud");
+                                result = await authService.createJobRequest(user.id, requestData);
+                            }
+
+                            if (result) {
+                                const successMsg = isEditMode
+                                    ? "¡Solicitud actualizada exitosamente!"
+                                    : (initialRequestType === 'direct'
+                                        ? "¡Solicitud directa enviada! El profesional será notificado."
+                                        : "¡Solicitud publicada! Los profesionales cercanos la verán en su mapa.");
+                                alert(successMsg);
+                                router.replace('/my-services');
+                            } else {
+                                alert(isEditMode ? "Error al actualizar la solicitud" : "Error al publicar la solicitud");
                             }
                         } catch (err) {
                             console.error(err);
@@ -160,8 +251,10 @@ export default function RequestScreen() {
                         <ActivityIndicator color="#000" />
                     ) : (
                         <>
-                            <Text style={styles.submitButtonText}>Publicar Solicitud</Text>
-                            <Text style={styles.submitSubText}>Aparecerá en el mapa de profesionales</Text>
+                            <Text style={styles.submitButtonText}>{isEditMode ? 'Actualizar Solicitud' : 'Publicar Solicitud'}</Text>
+                            <Text style={styles.submitSubText}>
+                                {isEditMode ? 'Los cambios se reflejarán inmediatamente' : 'Aparecerá en el mapa de profesionales'}
+                            </Text>
                         </>
                     )}
                 </TouchableOpacity>
@@ -200,7 +293,22 @@ const styles = StyleSheet.create({
         marginRight: 15,
     },
     uploadText: { color: Colors.dark.primary, marginTop: 8, fontSize: 13, fontWeight: '600' },
-    imagePreview: { width: 100, height: 100, borderRadius: 16, marginRight: 15, borderWidth: 1, borderColor: '#333' },
+    imageWrapper: { position: 'relative', marginRight: 15 },
+    imagePreview: { width: 100, height: 100, borderRadius: 16, borderWidth: 1, borderColor: '#333' },
+    removeImageBtn: {
+        position: 'absolute',
+        top: -5,
+        right: -5,
+        backgroundColor: '#e74c3c',
+        width: 20,
+        height: 20,
+        borderRadius: 10,
+        justifyContent: 'center',
+        alignItems: 'center',
+        borderWidth: 1,
+        borderColor: '#fff',
+        zIndex: 10,
+    },
 
     budgetRow: {
         flexDirection: 'row',
@@ -290,5 +398,32 @@ const styles = StyleSheet.create({
         color: Colors.dark.primary,
         fontSize: 14,
         fontWeight: 'bold',
+    },
+    servicesContainer: {
+        marginTop: 5,
+        marginBottom: 5,
+    },
+    serviceScroll: {
+        flexDirection: 'row',
+    },
+    serviceChip: {
+        paddingHorizontal: 20,
+        paddingVertical: 10,
+        backgroundColor: Colors.dark.surface,
+        borderRadius: 20,
+        marginRight: 10,
+        borderWidth: 1,
+        borderColor: '#333',
+    },
+    serviceChipActive: {
+        backgroundColor: 'rgba(102, 252, 241, 0.2)',
+        borderColor: Colors.dark.primary,
+    },
+    serviceChipText: {
+        color: '#777',
+        fontWeight: '600',
+    },
+    serviceChipTextActive: {
+        color: Colors.dark.primary,
     }
 });

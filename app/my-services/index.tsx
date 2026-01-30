@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, Image } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, Image, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Colors } from '../../constants/Colors';
-import { ArrowLeft, Clock, CheckCircle, XCircle, MapPin, DollarSign, User, Activity, Zap, Droplets, Wrench, Hammer, UserCircle } from 'lucide-react-native';
+import { ArrowLeft, Clock, CheckCircle, XCircle, MapPin, DollarSign, User, Activity, Zap, Droplets, Wrench, Hammer, UserCircle, Trash2, Edit, Eye } from 'lucide-react-native';
 import { useAuth } from '../../context/AuthContext';
 import { authService } from '../../services/authService';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,7 +14,8 @@ export default function MyServicesScreen() {
     const [requests, setRequests] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
-    const [activeTab, setActiveTab] = useState<'active' | 'history'>('active');
+    const [activeTab, setActiveTab] = useState<'applications' | 'active' | 'history'>('active');
+    const [viewMode, setViewMode] = useState<'client' | 'provider'>('client'); // 'client' = My Requests, 'provider' = My Work
 
     const fetchRequests = async () => {
         if (!user) return;
@@ -25,6 +26,13 @@ export default function MyServicesScreen() {
     };
 
     useEffect(() => {
+        if (user?.role === 'provider') {
+            setViewMode('provider');
+            setActiveTab('applications');
+        } else {
+            setViewMode('client');
+            setActiveTab('active');
+        }
         fetchRequests();
     }, [user]);
 
@@ -34,25 +42,45 @@ export default function MyServicesScreen() {
     };
 
     const handleAccept = async (jobId: string) => {
-        if (!user) return;
+        if (!user) return activeTab === 'applications' ? null : null; // Safety
         const ok = await authService.acceptJob(jobId, user.id);
-        if (ok) {
-            fetchRequests();
-        } else {
-            alert("No se pudo aceptar el trabajo");
-        }
+        if (ok) fetchRequests();
+        else alert("No se pudo aceptar el trabajo");
     };
 
     const handleReject = async (jobId: string) => {
         const ok = await authService.updateJobStatus(jobId, 'rejected');
-        if (ok) {
-            fetchRequests();
-        } else {
-            alert("No se pudo rechazar el trabajo");
-        }
+        if (ok) fetchRequests();
+        else alert("No se pudo rechazar el trabajo");
     };
 
-    const getStatusInfo = (status: string) => {
+    const handleDelete = async (jobId: string) => {
+        Alert.alert(
+            "Eliminar Solicitud",
+            "¿Estás seguro de que quieres eliminar esta solicitud? Esta acción no se puede deshacer.",
+            [
+                { text: "Cancelar", style: "cancel" },
+                {
+                    text: "Eliminar",
+                    style: "destructive",
+                    onPress: async () => {
+                        const ok = await authService.deleteJobRequest(jobId);
+                        if (ok) fetchRequests();
+                        else alert("No se pudo eliminar la solicitud");
+                    }
+                }
+            ]
+        );
+    };
+
+    const getStatusInfo = (status: string, item: any) => {
+        if (viewMode === 'provider' && activeTab === 'applications') {
+            if (item.providerId && item.providerId !== user?.id) {
+                return { label: 'Ocupado / Rechazado', color: '#e74c3c', icon: XCircle };
+            }
+            return { label: 'Aplicado', color: '#f1c40f', icon: Clock };
+        }
+
         switch (status) {
             case 'pending': return { label: 'Pendiente', color: '#f1c40f', icon: Clock };
             case 'accepted': return { label: 'Aceptado', color: Colors.dark.success, icon: CheckCircle };
@@ -70,21 +98,41 @@ export default function MyServicesScreen() {
             case 'plumbing': return { icon: Droplets, color: '#3498db' };
             case 'mechanic': return { icon: Wrench, color: '#e74c3c' };
             case 'construction': return { icon: Hammer, color: '#e67e22' };
+            case 'carpentry': return { icon: Hammer, color: '#8e44ad' };
+            case 'cleaning': return { icon: Activity, color: '#2ecc71' };
+            case 'painting': return { icon: Zap, color: '#1abc9c' };
             default: return { icon: User, color: '#95a5a6' };
         }
     };
 
     const filteredRequests = requests.filter(req => {
         const isHistory = ['completed', 'cancelled', 'rejected'].includes(req.status);
-        return activeTab === 'active' ? !isHistory : isHistory;
+
+        if (viewMode === 'provider') {
+            // Provider Mode Logic
+            if (activeTab === 'applications') {
+                const isCandidate = req.candidates && req.candidates.includes(user?.id);
+                const isMyJob = req.providerId === user?.id;
+                return isCandidate && !isMyJob;
+            } else if (activeTab === 'active') {
+                return req.providerId === user?.id && !isHistory;
+            } else { // history
+                return req.providerId === user?.id && isHistory;
+            }
+        } else {
+            // Client Mode Logic
+            // Must check clientId to only show MY created requests
+            if (req.clientId !== user?.id) return false;
+            return activeTab === 'active' ? !isHistory : isHistory;
+        }
     });
 
     const renderItem = ({ item }: { item: any }) => {
-        const { label, color, icon: StatusIcon } = getStatusInfo(item.status);
+        const { label, color, icon: StatusIcon } = getStatusInfo(item.status, item);
         const { icon: ServiceIcon, color: serviceColor } = getServiceIcon(item.type);
-        const isClient = item.clientId === user?.id;
-        const isTaken = !!item.providerId;
-        const currentProvider = item.provider;
+        const isMyCreatedReq = item.clientId === user?.id; // I am the client
+        const isMyProviderJob = item.providerId === user?.id; // I am the provider
+        const isMyApplication = viewMode === 'provider' && activeTab === 'applications';
 
         return (
             <TouchableOpacity
@@ -121,46 +169,52 @@ export default function MyServicesScreen() {
                         <DollarSign size={14} color={Colors.dark.success} />
                         <Text style={styles.amountText}>${item.budget_min}</Text>
                     </View>
-
-                    <View style={styles.providerInfoRow}>
-                        {isTaken ? (
-                            <View style={styles.avatarContainer}>
-                                {currentProvider?.image ? (
-                                    <Image source={{ uri: currentProvider.image }} style={styles.providerAvatar} />
-                                ) : (
-                                    <UserCircle size={24} color={Colors.dark.primary} />
-                                )}
-                                <Text style={styles.providerNameText} numberOfLines={1}>
-                                    {isClient ? currentProvider?.name : `Cliente: ${item.client?.name}`}
-                                </Text>
-                            </View>
-                        ) : (
-                            <View style={styles.infoRow}>
-                                <User size={14} color="#888" />
-                                <Text style={styles.infoText}>Buscando...</Text>
-                            </View>
-                        )}
-                    </View>
                 </View>
 
-                {!isClient && item.status === 'pending' && item.providerId === user?.id && (
-                    <View style={styles.actionRow}>
+                {/* Action Row */}
+                <View style={styles.actionRow}>
+                    <TouchableOpacity
+                        style={[styles.actionBtn, styles.detailsBtn]}
+                        onPress={(e) => {
+                            e.stopPropagation();
+                            router.push(`/service/negotiation/${item.id}`);
+                        }}
+                    >
+                        <Eye size={16} color="#fff" />
+                        <Text style={styles.detailsBtnText}>Ver Detalles</Text>
+                    </TouchableOpacity>
+
+                    {/* Show Delete only if I am the CLIENT (Created it) and it's active */}
+                    {isMyCreatedReq && activeTab === 'active' && (
                         <TouchableOpacity
                             style={[styles.actionBtn, styles.rejectBtn]}
-                            onPress={() => handleReject(item.id)}
+                            onPress={(e) => {
+                                e.stopPropagation();
+                                handleDelete(item.id);
+                            }}
                         >
-                            <XCircle size={16} color="#e74c3c" />
-                            <Text style={styles.rejectBtnText}>Rechazar</Text>
+                            <Trash2 size={16} color="#e74c3c" />
+                            <Text style={styles.rejectBtnText}>Eliminar</Text>
                         </TouchableOpacity>
+                    )}
+
+                    {/* Show Edit only if I am the CLIENT (Created it) and it's active */}
+                    {isMyCreatedReq && activeTab === 'active' && (
                         <TouchableOpacity
-                            style={[styles.actionBtn, styles.acceptBtn]}
-                            onPress={() => handleAccept(item.id)}
+                            style={[styles.actionBtn, styles.editBtn]}
+                            onPress={(e) => {
+                                e.stopPropagation();
+                                router.push({
+                                    pathname: '/request',
+                                    params: { jobId: item.id, mode: 'edit' }
+                                });
+                            }}
                         >
-                            <CheckCircle size={16} color="#000" />
-                            <Text style={styles.acceptBtnText}>Aceptar Trabajo</Text>
+                            <Edit size={16} color="#fff" />
+                            <Text style={styles.editBtnText}>Editar</Text>
                         </TouchableOpacity>
-                    </View>
-                )}
+                    )}
+                </View>
             </TouchableOpacity>
         );
     };
@@ -171,16 +225,44 @@ export default function MyServicesScreen() {
                 <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
                     <ArrowLeft color="#fff" size={24} />
                 </TouchableOpacity>
-                <Text style={styles.headerTitle}>Mis Servicios e Historial</Text>
+                <Text style={styles.headerTitle}>Mis Servicios</Text>
             </View>
+
+            {/* Role Switcher for Providers */}
+            {user?.role === 'provider' && (
+                <View style={styles.roleSwitcher}>
+                    <TouchableOpacity
+                        style={[styles.roleBtn, viewMode === 'provider' && styles.roleBtnActive]}
+                        onPress={() => { setViewMode('provider'); setActiveTab('applications'); }}
+                    >
+                        <Text style={[styles.roleBtnText, viewMode === 'provider' && styles.roleBtnTextActive]}>Soy Trabajador</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={[styles.roleBtn, viewMode === 'client' && styles.roleBtnActive]}
+                        onPress={() => { setViewMode('client'); setActiveTab('active'); }}
+                    >
+                        <Text style={[styles.roleBtnText, viewMode === 'client' && styles.roleBtnTextActive]}>Soy Cliente</Text>
+                    </TouchableOpacity>
+                </View>
+            )}
 
             {/* Tabs */}
             <View style={styles.tabsContainer}>
+                {viewMode === 'provider' && (
+                    <TouchableOpacity
+                        style={[styles.tab, activeTab === 'applications' && styles.activeTab]}
+                        onPress={() => setActiveTab('applications')}
+                    >
+                        <Text style={[styles.tabText, activeTab === 'applications' && styles.activeTabText]}>Aplicaciones</Text>
+                    </TouchableOpacity>
+                )}
                 <TouchableOpacity
                     style={[styles.tab, activeTab === 'active' && styles.activeTab]}
                     onPress={() => setActiveTab('active')}
                 >
-                    <Text style={[styles.tabText, activeTab === 'active' && styles.activeTabText]}>En Curso</Text>
+                    <Text style={[styles.tabText, activeTab === 'active' && styles.activeTabText]}>
+                        {viewMode === 'provider' ? 'Mis Trabajos' : 'En Curso'}
+                    </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                     style={[styles.tab, activeTab === 'history' && styles.activeTab]}
@@ -418,6 +500,16 @@ const styles = StyleSheet.create({
     acceptBtn: {
         backgroundColor: Colors.dark.primary,
     },
+    detailsBtn: {
+        backgroundColor: 'rgba(255, 255, 255, 0.05)',
+        borderWidth: 1,
+        borderColor: '#444',
+    },
+    editBtn: {
+        backgroundColor: 'rgba(102, 252, 241, 0.1)',
+        borderWidth: 1,
+        borderColor: 'rgba(102, 252, 241, 0.2)',
+    },
     rejectBtnText: {
         color: '#e74c3c',
         fontSize: 13,
@@ -428,4 +520,42 @@ const styles = StyleSheet.create({
         fontSize: 13,
         fontWeight: 'bold',
     },
+    detailsBtnText: {
+        color: '#fff',
+        fontSize: 13,
+        fontWeight: 'bold',
+    },
+    editBtnText: {
+        color: Colors.dark.primary,
+        fontSize: 13,
+        fontWeight: 'bold',
+    },
+    roleSwitcher: {
+        flexDirection: 'row',
+        backgroundColor: '#1E1E1E',
+        marginHorizontal: 20,
+        marginBottom: 15,
+        borderRadius: 12,
+        padding: 4,
+        borderWidth: 1,
+        borderColor: '#333'
+    },
+    roleBtn: {
+        flex: 1,
+        paddingVertical: 10,
+        alignItems: 'center',
+        borderRadius: 10,
+    },
+    roleBtnActive: {
+        backgroundColor: '#333',
+    },
+    roleBtnText: {
+        color: '#666',
+        fontWeight: '600',
+        fontSize: 13,
+    },
+    roleBtnTextActive: {
+        color: '#fff',
+        fontWeight: 'bold',
+    }
 });

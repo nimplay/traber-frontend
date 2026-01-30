@@ -11,6 +11,9 @@ const getServiceIcon = (type?: string) => {
         case 'plumbing': return <Droplets size={14} color="#3498db" />;
         case 'mechanic': return <Wrench size={14} color="#e74c3c" />;
         case 'construction': return <Hammer size={14} color="#e67e22" />;
+        case 'carpentry': return <Hammer size={14} color="#8e44ad" />;
+        case 'cleaning': return <User size={14} color="#2ecc71" />;
+        case 'painting': return <User size={14} color="#1abc9c" />;
         default: return <User size={14} color="#fff" />;
     }
 };

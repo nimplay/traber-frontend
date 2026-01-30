@@ -6,6 +6,7 @@ import { Colors } from '../constants/Colors';
 import * as Location from 'expo-location';
 import { useRouter } from 'expo-router';
 import { authService } from '../services/authService';
+import { useAuth } from '../context/AuthContext';
 
 const DARK_MAP_STYLE = [
     { "elementType": "geometry", "stylers": [{ "color": "#212121" }] },
@@ -28,6 +29,9 @@ const getIcon = (type: string) => {
         case 'plumbing': return <Droplets size={14} color="white" />;
         case 'mechanic': return <Wrench size={14} color="white" />;
         case 'construction': return <Hammer size={14} color="white" />;
+        case 'carpentry': return <Hammer size={14} color="white" />;
+        case 'cleaning': return <Droplets size={14} color="white" />; // Fallback icon
+        case 'painting': return <Zap size={14} color="black" />; // Fallback icon
         default: return <Zap size={14} color="black" />;
     }
 };
@@ -38,12 +42,16 @@ const getBgColor = (type: string) => {
         case 'plumbing': return '#3498db';
         case 'mechanic': return '#e74c3c';
         case 'construction': return '#e67e22';
+        case 'carpentry': return '#8e44ad';
+        case 'cleaning': return '#2ecc71';
+        case 'painting': return '#1abc9c';
         default: return Colors.dark.primary;
     }
 };
 
 export default function NativeMap({ location, mapRef, selectedServiceId = 'all', mode }: NativeMapProps) {
     const router = useRouter();
+    const { user } = useAuth();
     const [selectedItem, setSelectedItem] = React.useState<any>(null);
     const [providers, setProviders] = useState<any[]>([]);
     const [jobRequests, setJobRequests] = useState<any[]>([]);
@@ -219,8 +227,44 @@ export default function NativeMap({ location, mapRef, selectedServiceId = 'all',
                             </View>
 
                             <View style={styles.popupFooter}>
-                                <Text style={[styles.popupActionText, { color: Colors.dark.success }]}>Aplicar a este trabajo</Text>
-                                <ChevronRight size={18} color={Colors.dark.success} />
+                                {(() => {
+                                    // Status Logic
+                                    // Hook moved to top level
+                                    const isApplied = user && selectedItem.candidates && selectedItem.candidates.includes(user.id);
+                                    const isAccepted = user && selectedItem.providerId === user.id;
+                                    const isTaken = selectedItem.providerId && selectedItem.providerId !== user?.id;
+
+                                    if (isAccepted) {
+                                        return (
+                                            <>
+                                                <Text style={[styles.popupActionText, { color: '#2ecc71' }]}>¡Trabajo Aceptado!</Text>
+                                                <Star size={18} color="#2ecc71" fill="#2ecc71" />
+                                            </>
+                                        );
+                                    }
+                                    if (isTaken) {
+                                        return (
+                                            <>
+                                                <Text style={[styles.popupActionText, { color: '#e74c3c' }]}>Ocupado / No Seleccionado</Text>
+                                                <X size={18} color="#e74c3c" />
+                                            </>
+                                        );
+                                    }
+                                    if (isApplied) {
+                                        return (
+                                            <>
+                                                <Text style={[styles.popupActionText, { color: '#F1C40F' }]}>Aplicaste a este trabajo</Text>
+                                                <Zap size={18} color="#F1C40F" />
+                                            </>
+                                        );
+                                    }
+                                    return (
+                                        <>
+                                            <Text style={[styles.popupActionText, { color: Colors.dark.success }]}>Aplicar a este trabajo</Text>
+                                            <ChevronRight size={18} color={Colors.dark.success} />
+                                        </>
+                                    );
+                                })()}
                             </View>
                         </TouchableOpacity>
                     </View>

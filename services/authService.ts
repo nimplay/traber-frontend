@@ -179,5 +179,81 @@ export const authService = {
             console.error("Accept job error", error);
             return false;
         }
+    },
+
+    applyToJob: async (jobId: string, providerId: string) => {
+        try {
+            const response = await fetch(`${API_URL}/job-requests/${jobId}/apply?provider_id=${providerId}`, {
+                method: 'PUT'
+            });
+            return response.ok;
+        } catch (error) {
+            console.error("Apply job error", error);
+            return false;
+        }
+    },
+
+    assignProvider: async (jobId: string, providerId: string) => {
+        try {
+            const response = await fetch(`${API_URL}/job-requests/${jobId}/assign?provider_id=${providerId}`, {
+                method: 'PUT'
+            });
+            return response.ok;
+        } catch (error) {
+            console.error("Assign provider error", error);
+            return false;
+        }
+    },
+
+    sendProposal: async (jobId: string, payload: { milestones: any[], budget_final: number, proposal_status: string }) => {
+        try {
+            const response = await fetch(`${API_URL}/job-requests/${jobId}/proposal`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            return response.ok;
+        } catch (error) {
+            console.error("Send proposal error", error);
+            return false;
+        }
+    },
+
+    updateJobRequest: async (jobId: string, requestData: any) => {
+        try {
+            const response = await fetch(`${API_URL}/job-requests/${jobId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(requestData)
+            });
+            if (!response.ok) return null;
+            return await response.json();
+        } catch (error) {
+            console.error("Update job request error", error);
+            return null;
+        }
+    },
+
+    deleteJobRequest: async (jobId: string) => {
+        try {
+            const response = await fetch(`${API_URL}/job-requests/${jobId}`, {
+                method: 'DELETE'
+            });
+            return response.ok;
+        } catch (error) {
+            console.error("Delete job request error", error);
+            return false;
+        }
+    },
+
+    getServices: async () => {
+        try {
+            const response = await fetch(`${API_URL}/services`);
+            if (!response.ok) return [];
+            return await response.json();
+        } catch (error) {
+            console.error("GetServices network error:", error);
+            return [];
+        }
     }
 };

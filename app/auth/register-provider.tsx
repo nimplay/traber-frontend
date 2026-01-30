@@ -1,17 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, KeyboardAvoidingView, Platform, ScrollView, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Colors } from '../../constants/Colors';
 import { ArrowLeft, User, Mail, Lock, Wrench, ChevronDown } from 'lucide-react-native';
 import { authService } from '../../services/authService';
 import { useAuth } from '../../context/AuthContext';
-
-const CATEGORIES = [
-    { label: 'Electricidad', value: 'electric' },
-    { label: 'Plomería', value: 'plumbing' },
-    { label: 'Mecánica', value: 'mechanic' },
-    { label: 'Construcción', value: 'construction' }
-];
 
 export default function RegisterProviderScreen() {
     const router = useRouter();
@@ -23,6 +16,15 @@ export default function RegisterProviderScreen() {
     const [category, setCategory] = useState<any>(null);
     const [showCategories, setShowCategories] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
+    const [categories, setCategories] = useState<any[]>([]);
+
+    useEffect(() => {
+        const fetchCategories = async () => {
+            const fetched = await authService.getServices();
+            setCategories(fetched.map((s: any) => ({ label: s.name, value: s.slug })));
+        };
+        fetchCategories();
+    }, []);
 
     const handleRegister = async () => {
         if (!name || !email || !password || !category) {
@@ -101,7 +103,7 @@ export default function RegisterProviderScreen() {
 
                         {showCategories && (
                             <View style={styles.dropdown}>
-                                {CATEGORIES.map((cat) => (
+                                {categories.map((cat: any) => (
                                     <TouchableOpacity
                                         key={cat.value}
                                         style={styles.dropdownItem}

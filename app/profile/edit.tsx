@@ -4,7 +4,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Colors } from '../../constants/Colors';
-import { ArrowLeft, Camera, User, Mail, Phone, Briefcase, MapPin, Save, Zap, Droplets, Wrench, Hammer, Plus, DollarSign, Image as ImageIcon, Trash2, AlertCircle, X } from 'lucide-react-native';
+import { ArrowLeft, Camera, User, Mail, Phone, Briefcase, MapPin, Save, Zap, Droplets, Wrench, Hammer, Plus, DollarSign, Image as ImageIcon, Trash2, AlertCircle, X, Edit, LucideIcon } from 'lucide-react-native';
 import { useAuth } from '../../context/AuthContext';
 import { authService } from '../../services/authService';
 
@@ -14,12 +14,32 @@ export default function EditProfileScreen() {
     const { user, updateUser } = useAuth();
     const [isSaving, setIsSaving] = useState(false);
 
-    const SERVICES = [
-        { id: 'electric', name: 'Electricista', icon: Zap },
-        { id: 'plumbing', name: 'Plomero', icon: Droplets },
-        { id: 'mechanic', name: 'Mecánico', icon: Wrench },
-        { id: 'construction', name: 'Construcción', icon: Hammer },
-    ];
+    const ICON_MAP: Record<string, LucideIcon> = {
+        'electric': Zap,
+        'plumbing': Droplets,
+        'mechanic': Wrench,
+        'construction': Hammer,
+        'carpentry': Hammer,
+        'cleaning': Briefcase,
+        'painting': Edit,
+    };
+
+    const [services, setServices] = useState<any[]>([]);
+    const [isLoadingServices, setIsLoadingServices] = useState(true);
+
+    useEffect(() => {
+        const fetchServices = async () => {
+            try {
+                const fetched = await authService.getServices();
+                setServices(fetched);
+            } catch (error) {
+                console.error("Error fetching services", error);
+            } finally {
+                setIsLoadingServices(false);
+            }
+        };
+        fetchServices();
+    }, []);
 
     const [formData, setFormData] = useState({
         name: user?.name || '',
@@ -302,25 +322,28 @@ export default function EditProfileScreen() {
                                 <View style={styles.inputGroup}>
                                     <Text style={styles.label}>Categoría de Servicio</Text>
                                     <View style={styles.categoryGrid}>
-                                        {SERVICES.map((s) => (
-                                            <TouchableOpacity
-                                                key={s.id}
-                                                style={[
-                                                    styles.categoryCard,
-                                                    formData.type === s.id && styles.categoryCardActive
-                                                ]}
-                                                onPress={() => setFormData({ ...formData, type: s.id })}
-                                            >
-                                                <s.icon
-                                                    size={20}
-                                                    color={formData.type === s.id ? '#000' : Colors.dark.primary}
-                                                />
-                                                <Text style={[
-                                                    styles.categoryText,
-                                                    formData.type === s.id && styles.categoryTextActive
-                                                ]}>{s.name}</Text>
-                                            </TouchableOpacity>
-                                        ))}
+                                        {services.map((s) => {
+                                            const Icon = ICON_MAP[s.slug] || Wrench;
+                                            return (
+                                                <TouchableOpacity
+                                                    key={s.id}
+                                                    style={[
+                                                        styles.categoryCard,
+                                                        formData.type === s.slug && styles.categoryCardActive
+                                                    ]}
+                                                    onPress={() => setFormData({ ...formData, type: s.slug })}
+                                                >
+                                                    <Icon
+                                                        size={20}
+                                                        color={formData.type === s.slug ? '#000' : Colors.dark.primary}
+                                                    />
+                                                    <Text style={[
+                                                        styles.categoryText,
+                                                        formData.type === s.slug && styles.categoryTextActive
+                                                    ]}>{s.name}</Text>
+                                                </TouchableOpacity>
+                                            );
+                                        })}
                                     </View>
                                 </View>
 

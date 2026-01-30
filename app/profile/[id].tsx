@@ -76,6 +76,9 @@ export default function ProviderProfileScreen() {
             case 'plumbing': return <Droplets size={size} color={color} />;
             case 'mechanic': return <Wrench size={size} color={color} />;
             case 'construction': return <Hammer size={size} color={color} />;
+            case 'carpentry': return <Hammer size={size} color={color} />;
+            case 'cleaning': return <Briefcase size={size} color={color} />;
+            case 'painting': return <Zap size={size} color={color} />;
             default: return <Briefcase size={size} color={color} />;
         }
     };

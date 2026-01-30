@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput, Alert,
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Colors } from '../../../constants/Colors';
-import { ShieldCheck, Plus, Trash2, CheckCircle, DollarSign, Star, Briefcase, Zap, Droplets, Wrench, Hammer, UserCircle, ArrowLeft } from 'lucide-react-native';
+import { ShieldCheck, Plus, Trash2, CheckCircle, DollarSign, Star, Briefcase, Zap, Droplets, Wrench, Hammer, UserCircle, ArrowLeft, Edit, Clock } from 'lucide-react-native';
 import { authService } from '../../../services/authService';
 import { useAuth } from '../../../context/AuthContext';
 
@@ -25,18 +25,40 @@ export default function NegotiationScreen() {
     const [paymentType, setPaymentType] = useState<'fixed' | 'milestone'>('fixed');
     const [totalBudget, setTotalBudget] = useState('0.00');
     const [milestones, setMilestones] = useState<Milestone[]>([]);
+    const [candidates, setCandidates] = useState<any[]>([]);
+    const [loadingCandidates, setLoadingCandidates] = useState(false);
 
     useEffect(() => {
         const fetchJob = async () => {
             const data = await authService.getJobRequestById(jobId as string);
             if (data) {
                 setJob(data);
-                setTotalBudget(data.budget_min.toString());
+                if (data.budget_final) setTotalBudget(data.budget_final.toString());
+                else setTotalBudget(data.budget_min.toString());
+
+                if (data.milestones && data.milestones.length > 0) {
+                    setMilestones(data.milestones);
+                    setPaymentType('milestone');
+                } else if (data.budget_final) {
+                    setPaymentType('fixed');
+                }
             }
             setLoading(false);
         };
         fetchJob();
     }, [jobId]);
+
+    useEffect(() => {
+        const isClient = user?.id === job?.clientId;
+        if (job && isClient && !job.providerId && job.candidates && job.candidates.length > 0) {
+            setLoadingCandidates(true);
+            Promise.all(job.candidates.map((id: string) => authService.getProviderById(id)))
+                .then(profiles => {
+                    setCandidates(profiles.filter(p => p !== null));
+                })
+                .finally(() => setLoadingCandidates(false));
+        }
+    }, [job, user]);
 
     const getServiceIcon = (type: string) => {
         const size = 16;
@@ -63,39 +85,79 @@ export default function NegotiationScreen() {
         setMilestones(milestones.map(m => m.id === id ? { ...m, [field]: value } : m));
     };
 
+    const handleDelete = async () => {
+        Alert.alert(
+            "Eliminar Solicitud",
+            "¿Estás seguro de que quieres eliminar esta solicitud? Esta acción no se puede deshacer.",
+            [
+                { text: "Cancelar", style: "cancel" },
+                {
+                    text: "Eliminar",
+                    style: "destructive",
+                    onPress: async () => {
+                        const ok = await authService.deleteJobRequest(job.id);
+                        if (ok) {
+                            router.replace('/my-services');
+                        } else {
+                            alert("No se pudo eliminar la solicitud");
+                        }
+                    }
+                }
+            ]
+        );
+    };
+
     const handleAction = async () => {
         const isClient = user?.id === job.clientId;
 
         if (isClient) {
-            Alert.alert(
-                "Confirmar Contrato",
-                "Se procederá a retener los fondos acordados. ¿Continuar?",
-                [
-                    { text: "Cancelar", style: "cancel" },
-                    {
-                        text: "Depositar y Contratar",
-                        onPress: async () => {
-                            const ok = await authService.updateJobStatus(job.id, 'in_process');
-                            if (ok) router.replace('/my-services');
-                        }
-                    }
-                ]
-            );
+            // Client accepting the proposal
+            router.push('/payment/checkout');
         } else {
-            Alert.alert(
-                "Enviar Propuesta",
-                "Se enviará esta estructura de cobro al cliente para su aprobación.",
-                [
-                    { text: "Cancelar", style: "cancel" },
-                    {
-                        text: "Enviar Propuesta",
-                        onPress: async () => {
-                            alert("Propuesta enviada al cliente");
-                            router.back();
-                        }
-                    }
-                ]
-            );
+            // Provider Logic
+            if (job.providerId) {
+                // Sending negotiation proposal
+                const amount = paymentType === 'fixed'
+                    ? parseFloat(totalBudget)
+                    : milestones.reduce((acc, curr) => acc + (parseFloat(curr.amount) || 0), 0);
+
+                const payload = {
+                    milestones: paymentType === 'milestone' ? milestones : [],
+                    budget_final: amount,
+                    proposal_status: 'sent'
+                };
+
+                const success = await authService.sendProposal(job.id, payload);
+                if (success) {
+                    alert("Propuesta enviada al cliente. Esperando aprobación.");
+                    // Refresh
+                    const data = await authService.getJobRequestById(job.id);
+                    setJob(data);
+                } else {
+                    alert("Error al enviar propuesta");
+                }
+            } else {
+                // Apply to open request
+                const success = await authService.applyToJob(job.id, user.id);
+                if (success) {
+                    alert("¡Propuesta enviada! El cliente verá tu perfil.");
+                    router.replace('/my-services');
+                } else {
+                    alert("Ya aplicaste o hubo un error.");
+                }
+            }
+        }
+    };
+
+    const handleAssignCandidate = async (providerId: string) => {
+        const success = await authService.assignProvider(job.id, providerId);
+        if (success) {
+            alert("Profesional seleccionado. Ahora pueden negociar el contrato.");
+            // Refresh
+            const data = await authService.getJobRequestById(job.id);
+            setJob(data);
+        } else {
+            alert("Error al asignar profesional");
         }
     };
 
@@ -125,7 +187,7 @@ export default function NegotiationScreen() {
                     <ArrowLeft color="#fff" size={24} />
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>
-                    {isClient ? 'Definir Contrato' : 'Proponer Contrato'}
+                    {!job.providerId ? 'Detalles del Anuncio' : (isClient ? 'Definir Contrato' : 'Proponer Contrato')}
                 </Text>
                 <View style={{ width: 40 }} />
             </View>
@@ -182,42 +244,125 @@ export default function NegotiationScreen() {
                         <DollarSign size={14} color={Colors.dark.success} />
                         <Text style={styles.budgetContextText}>Presupuesto del cliente: <Text style={{ color: '#fff' }}>${job.budget_min} - ${job.budget_max}</Text></Text>
                     </View>
+
+                    {/* Job Images - Evidence of the issue */}
+                    {job.images && job.images.length > 0 && (
+                        <View style={styles.imagesSection}>
+                            <Text style={[styles.sectionTitle, { marginTop: 15, marginBottom: 10 }]}>Evidencia del Problema</Text>
+                            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.imagesScroll}>
+                                {job.images.map((img: string, idx: number) => (
+                                    <Image key={idx} source={{ uri: img }} style={styles.jobImage} />
+                                ))}
+                            </ScrollView>
+                        </View>
+                    )}
+
+                    {/* Detailed Description */}
+                    <View style={styles.descriptionSection}>
+                        <Text style={styles.sectionTitle}>Descripción del Problema</Text>
+                        <Text style={styles.descriptionText}>{job.description}</Text>
+                    </View>
                 </View>
 
-                <Text style={styles.sectionTitle}>Estructura de Cobro</Text>
-                <View style={styles.paymentSelector}>
-                    <TouchableOpacity
-                        style={[styles.paymentOption, paymentType === 'fixed' && styles.paymentOptionActive]}
-                        onPress={() => setPaymentType('fixed')}
-                    >
-                        <Text style={[styles.paymentText, paymentType === 'fixed' && styles.paymentTextActive]}>Pago Único</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                        style={[styles.paymentOption, paymentType === 'milestone' && styles.paymentOptionActive]}
-                        onPress={() => setPaymentType('milestone')}
-                    >
-                        <Text style={[styles.paymentText, paymentType === 'milestone' && styles.paymentTextActive]}>Por Hitos / Adelantos</Text>
-                    </TouchableOpacity>
-                </View>
+                {(job.providerId || !isClient) ? (
+                    <>
+                        <Text style={styles.sectionTitle}>Estructura de Cobro</Text>
+
+                        {/* Status Banners */}
+                        {job.proposal_status === 'sent' && !isClient && (
+                            <View style={[styles.infoBox, { backgroundColor: 'rgba(241, 196, 15, 0.1)', marginBottom: 20 }]}>
+                                <Clock color="#F1C40F" size={20} />
+                                <Text style={[styles.infoText, { color: '#F1C40F' }]}>
+                                    Propuesta enviada. Esperando respuesta del cliente.
+                                </Text>
+                            </View>
+                        )}
+
+                        {job.proposal_status === 'none' && isClient && job.providerId && (
+                            <View style={[styles.infoBox, { backgroundColor: 'rgba(241, 196, 15, 0.1)', marginBottom: 20 }]}>
+                                <Clock color="#F1C40F" size={20} />
+                                <Text style={[styles.infoText, { color: '#F1C40F' }]}>
+                                    Esperando que el profesional envíe su propuesta económica...
+                                </Text>
+                            </View>
+                        )}
+
+                        <View style={styles.paymentSelector}>
+                            <TouchableOpacity
+                                style={[styles.paymentOption, paymentType === 'fixed' && styles.paymentOptionActive]}
+                                onPress={() => setPaymentType('fixed')}
+                                disabled={isClient || (job.providerId && job.proposal_status === 'sent')}
+                            >
+                                <Text style={[styles.paymentText, paymentType === 'fixed' && styles.paymentTextActive]}>Pago Único</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={[styles.paymentOption, paymentType === 'milestone' && styles.paymentOptionActive]}
+                                onPress={() => setPaymentType('milestone')}
+                                disabled={isClient || (job.providerId && job.proposal_status === 'sent')}
+                            >
+                                <Text style={[styles.paymentText, paymentType === 'milestone' && styles.paymentTextActive]}>Por Hitos / Adelantos</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </>
+                ) : (
+                    <View style={styles.waitingCard}>
+                        {job.candidates && job.candidates.length > 0 ? (
+                            <View style={{ width: '100%' }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 15, justifyContent: 'center' }}>
+                                    <UserCircle color={Colors.dark.primary} size={24} />
+                                    <Text style={[styles.sectionTitle, { marginBottom: 0, marginLeft: 10 }]}>Profesionales Interesados</Text>
+                                </View>
+                                {loadingCandidates ? (
+                                    <ActivityIndicator color={Colors.dark.primary} />
+                                ) : (
+                                    candidates.map((cand) => (
+                                        <View key={cand.id} style={styles.candidateRow}>
+                                            <Image source={{ uri: cand.image }} style={styles.candidateAvatar} />
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={styles.candidateName}>{cand.name}</Text>
+                                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                                                    <Star size={12} color="#F1C40F" />
+                                                    <Text style={styles.candidateRating}>{cand.rating} ({cand.jobs} trabajos)</Text>
+                                                </View>
+                                            </View>
+                                            <TouchableOpacity
+                                                style={styles.assignBtn}
+                                                onPress={() => handleAssignCandidate(cand.id)}
+                                            >
+                                                <Text style={styles.assignBtnText}>Negociar</Text>
+                                            </TouchableOpacity>
+                                        </View>
+                                    ))
+                                )}
+                            </View>
+                        ) : (
+                            <>
+                                <Clock color={Colors.dark.primary} size={28} />
+                                <Text style={styles.waitingText}>Esperando que profesionales vean tu anuncio y envíen propuestas...</Text>
+                            </>
+                        )}
+                    </View>
+                )}
 
                 {paymentType === 'fixed' ? (
                     <View style={styles.card}>
-                        <Text style={styles.label}>{isClient ? 'Monto a Retener' : 'Monto de tu Oferta'}</Text>
-                        <View style={styles.inputContainer}>
+                        <Text style={styles.label}>{isClient ? (job.providerId ? 'Monto a Retener' : 'Presupuesto de Referencia') : 'Monto de tu Oferta'}</Text>
+                        <View style={[styles.inputContainer, (isClient || (job.providerId && job.proposal_status === 'sent')) && styles.inputContainerReadOnly]}>
                             <DollarSign color={Colors.dark.success} size={20} />
                             <TextInput
-                                style={styles.input}
+                                style={[styles.input, (isClient || (job.providerId && job.proposal_status === 'sent')) && styles.inputReadOnly]}
                                 value={totalBudget}
                                 onChangeText={setTotalBudget}
                                 keyboardType="numeric"
                                 placeholder="0.00"
+                                editable={!isClient && !(job.providerId && job.proposal_status === 'sent')}
                             />
                         </View>
                         <View style={styles.infoBox}>
                             <ShieldCheck color={Colors.dark.primary} size={18} />
                             <Text style={styles.infoText}>
                                 {isClient
-                                    ? "El 100% será retenido en custodia. Solo se libera cuando confirmes que el trabajo está listo."
+                                    ? "El 100% será retenido en custodia cuando el contrato sea aceptado. Solo se libera cuando confirmes que el trabajo está listo o si entra en proceso de devolución."
                                     : "El dinero quedará bajo custodia de Truber. Lo recibirás al completar el servicio."}
                             </Text>
                         </View>
@@ -226,10 +371,12 @@ export default function NegotiationScreen() {
                     <View>
                         <View style={styles.milestoneHeader}>
                             <Text style={styles.labelText}>Hitos / Adelantos de Materiales</Text>
-                            <TouchableOpacity onPress={addMilestone} style={styles.addBtn}>
-                                <Plus color={Colors.dark.primary} size={16} />
-                                <Text style={styles.addBtnText}>Agregar Hito</Text>
-                            </TouchableOpacity>
+                            {!isClient && job.proposal_status !== 'sent' && (
+                                <TouchableOpacity onPress={addMilestone} style={styles.addBtn}>
+                                    <Plus color={Colors.dark.primary} size={16} />
+                                    <Text style={styles.addBtnText}>Agregar Hito</Text>
+                                </TouchableOpacity>
+                            )}
                         </View>
 
                         {milestones.length === 0 && (
@@ -242,9 +389,11 @@ export default function NegotiationScreen() {
                             <View key={ms.id} style={styles.milestoneCard}>
                                 <View style={styles.msHeader}>
                                     <Text style={styles.msIndex}>Hito {index + 1}</Text>
-                                    <TouchableOpacity onPress={() => removeMilestone(ms.id)}>
-                                        <Trash2 color="#e74c3c" size={16} />
-                                    </TouchableOpacity>
+                                    {!isClient && job.proposal_status !== 'sent' && (
+                                        <TouchableOpacity onPress={() => removeMilestone(ms.id)}>
+                                            <Trash2 color="#e74c3c" size={16} />
+                                        </TouchableOpacity>
+                                    )}
                                 </View>
 
                                 <TextInput
@@ -253,6 +402,7 @@ export default function NegotiationScreen() {
                                     placeholderTextColor="#666"
                                     value={ms.description}
                                     onChangeText={(t) => updateMilestone(ms.id, 'description', t)}
+                                    editable={!isClient && job.proposal_status !== 'sent'}
                                 />
 
                                 <View style={styles.inputContainer}>
@@ -263,6 +413,7 @@ export default function NegotiationScreen() {
                                         keyboardType="numeric"
                                         value={ms.amount}
                                         onChangeText={(t) => updateMilestone(ms.id, 'amount', t)}
+                                        editable={!isClient && job.proposal_status !== 'sent'}
                                     />
                                 </View>
                             </View>
@@ -277,24 +428,104 @@ export default function NegotiationScreen() {
                     </View>
                 )}
 
-                <View style={styles.fundCardLarge}>
-                    <Text style={styles.fundLabelFinal}>RESUMEN GENERAL</Text>
-                    <Text style={styles.fundValueFinal}>
-                        ${paymentType === 'fixed' ? totalBudget : milestones.reduce((acc, curr) => acc + (parseFloat(curr.amount) || 0), 0).toFixed(2)}
-                    </Text>
-                    <Text style={styles.legalTextSmall}>
-                        {isClient
-                            ? "Al contratar, este monto se descontará de tu saldo y quedará protegido en custodia."
-                            : "Al enviar, el cliente verá tu propuesta y decidirá si la acepta y deposita los fondos."}
-                    </Text>
-                </View>
+                {(job.providerId || !isClient) && (
+                    <View style={styles.fundCardLarge}>
+                        <Text style={styles.fundLabelFinal}>RESUMEN GENERAL</Text>
+                        <Text style={styles.fundValueFinal}>
+                            ${paymentType === 'fixed' ? totalBudget : milestones.reduce((acc, curr) => acc + (parseFloat(curr.amount) || 0), 0).toFixed(2)}
+                        </Text>
+                        <Text style={styles.legalTextSmall}>
+                            {isClient
+                                ? "Al contratar, este monto se descontará de tu saldo y quedará protegido en custodia."
+                                : "Al enviar, el cliente verá tu propuesta y decidirá si la acepta y deposita los fondos."}
+                        </Text>
+                    </View>
+                )}
 
-                <TouchableOpacity style={styles.mainActionBtn} onPress={handleAction}>
-                    {isClient ? <ShieldCheck color="#000" size={20} /> : <CheckCircle color="#000" size={20} />}
-                    <Text style={styles.mainActionBtnText}>
-                        {isClient ? 'Depositar y Contrar' : 'Enviar Propuesta'}
-                    </Text>
-                </TouchableOpacity>
+                {/* ACTION BUTTONS LOGIC */}
+
+                {/* 1. Job In Process */}
+                {job.status === 'in_process' && (
+                    <View>
+                        {isClient ? (
+                            <TouchableOpacity style={[styles.mainActionBtn, { backgroundColor: Colors.dark.success }]} onPress={() => alert("Flow completado (demo)")}>
+                                <CheckCircle color="#000" size={20} />
+                                <Text style={styles.mainActionBtnText}>Marcar como Completado</Text>
+                            </TouchableOpacity>
+                        ) : (
+                            <View style={[styles.infoBox, { justifyContent: 'center', marginBottom: 20 }]}>
+                                <Text style={[styles.infoText, { textAlign: 'center', fontSize: 16 }]}>Trabajo en curso</Text>
+                            </View>
+                        )}
+                        <TouchableOpacity style={[styles.mainActionBtn, { backgroundColor: '#333', marginTop: 10 }]}>
+                            <ShieldCheck color="#fff" size={20} />
+                            <Text style={[styles.mainActionBtnText, { color: '#fff' }]}>Reportar Problema / Disputa</Text>
+                        </TouchableOpacity>
+                    </View>
+                )}
+
+                {/* 2. Negotiation Phase (pending + providerId) */}
+                {job.status === 'pending' && job.providerId && (
+                    <>
+                        {isClient ? (
+                            job.proposal_status === 'sent' ? (
+                                <TouchableOpacity style={styles.mainActionBtn} onPress={handleAction}>
+                                    <CheckCircle color="#000" size={20} />
+                                    <Text style={styles.mainActionBtnText}>Aceptar y Depositar</Text>
+                                </TouchableOpacity>
+                            ) : (
+                                <View style={[styles.mainActionBtn, { backgroundColor: '#333' }]}>
+                                    <Clock color="#888" size={20} />
+                                    <Text style={[styles.mainActionBtnText, { color: '#888' }]}>Esperando Propuesta...</Text>
+                                </View>
+                            )
+                        ) : (
+                            // Provider
+                            job.proposal_status !== 'sent' ? (
+                                <TouchableOpacity style={styles.mainActionBtn} onPress={handleAction}>
+                                    <Zap color="#000" size={20} />
+                                    <Text style={styles.mainActionBtnText}>Enviar Propuesta de Trabajo</Text>
+                                </TouchableOpacity>
+                            ) : (
+                                <TouchableOpacity style={[styles.mainActionBtn, { backgroundColor: '#333' }]} disabled>
+                                    <CheckCircle color="#888" size={20} />
+                                    <Text style={[styles.mainActionBtnText, { color: '#888' }]}>Propuesta Enviada</Text>
+                                </TouchableOpacity>
+                            )
+                        )}
+                    </>
+                )}
+
+                {/* 3. Open Request (pending + no provider) */}
+                {job.status === 'pending' && !job.providerId && !isClient && (
+                    <TouchableOpacity style={styles.mainActionBtn} onPress={handleAction}>
+                        <Zap color="#000" size={20} />
+                        <Text style={styles.mainActionBtnText}>Aplicar al Trabajo</Text>
+                    </TouchableOpacity>
+                )}
+
+                {isClient && !job.providerId && (
+                    <View style={styles.clientActionRow}>
+                        <TouchableOpacity
+                            style={[styles.mainActionBtn, { flex: 1, backgroundColor: '#333' }]}
+                            onPress={() => router.push({
+                                pathname: '/request',
+                                params: { jobId: job.id, mode: 'edit' }
+                            })}
+                        >
+                            <Edit size={20} color="#fff" />
+                            <Text style={[styles.mainActionBtnText, { color: '#fff' }]}>Editar</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            style={[styles.mainActionBtn, { flex: 1, backgroundColor: 'rgba(231, 76, 60, 0.1)', borderColor: 'rgba(231, 76, 60, 0.2)', borderWidth: 1 }]}
+                            onPress={handleDelete}
+                        >
+                            <Trash2 size={20} color="#e74c3c" />
+                            <Text style={[styles.mainActionBtnText, { color: '#e74c3c' }]}>Eliminar</Text>
+                        </TouchableOpacity>
+                    </View>
+                )}
 
             </ScrollView>
         </KeyboardAvoidingView >
@@ -387,7 +618,14 @@ const styles = StyleSheet.create({
     label: { color: '#666', fontSize: 11, fontWeight: 'bold', marginBottom: 10, textTransform: 'uppercase' },
 
     inputContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#121212', borderRadius: 12, paddingHorizontal: 15, borderWidth: 1, borderColor: '#333', height: 50 },
+    inputContainerReadOnly: {
+        backgroundColor: '#0a0a0a',
+        borderColor: '#1a1a1a',
+    },
     input: { flex: 1, color: '#fff', fontSize: 18, fontWeight: 'bold', marginLeft: 10 },
+    inputReadOnly: {
+        color: '#888',
+    },
 
     infoBox: { flexDirection: 'row', backgroundColor: 'rgba(102, 252, 241, 0.1)', padding: 15, borderRadius: 12, marginTop: 15, gap: 10 },
     infoText: { color: Colors.dark.primary, fontSize: 12, flex: 1, lineHeight: 18 },
@@ -414,5 +652,73 @@ const styles = StyleSheet.create({
     mainActionBtn: { backgroundColor: Colors.dark.primary, paddingVertical: 18, borderRadius: 16, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 10, marginBottom: 50 },
     mainActionBtnText: { color: '#000', fontSize: 18, fontWeight: 'bold' },
     emptyMilestones: { padding: 20, alignItems: 'center', borderStyle: 'dashed', borderWidth: 1, borderColor: '#333', borderRadius: 12, marginBottom: 20 },
-    emptyText: { color: '#666', fontSize: 13, textAlign: 'center' }
+    emptyText: { color: '#666', fontSize: 13, textAlign: 'center' },
+    imagesSection: {
+        marginTop: 5,
+    },
+    imagesScroll: {
+        flexDirection: 'row',
+    },
+    jobImage: {
+        width: 120,
+        height: 90,
+        borderRadius: 12,
+        marginRight: 10,
+        backgroundColor: '#222',
+        borderWidth: 1,
+        borderColor: '#333',
+    },
+    descriptionSection: {
+        marginTop: 20,
+        backgroundColor: 'rgba(255,255,255,0.03)',
+        padding: 15,
+        borderRadius: 16,
+    },
+    descriptionText: {
+        color: '#ccc',
+        fontSize: 15,
+        lineHeight: 22,
+    },
+    waitingCard: {
+        backgroundColor: '#111',
+        padding: 25,
+        borderRadius: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 1,
+        borderColor: '#222',
+        borderStyle: 'dashed',
+        gap: 12,
+        marginVertical: 20,
+    },
+    waitingText: {
+        color: '#666',
+        fontSize: 14,
+        textAlign: 'center',
+        lineHeight: 20,
+    },
+    clientActionRow: {
+        flexDirection: 'row',
+        gap: 12,
+        marginBottom: 30,
+    },
+    candidateRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        padding: 10,
+        backgroundColor: 'rgba(255,255,255,0.05)',
+        borderRadius: 12,
+        marginBottom: 10,
+        width: '100%'
+    },
+    candidateAvatar: { width: 40, height: 40, borderRadius: 20, marginRight: 10 },
+    candidateName: { color: '#fff', fontWeight: 'bold', fontSize: 14 },
+    candidateRating: { color: '#888', fontSize: 12 },
+    assignBtn: {
+        backgroundColor: Colors.dark.primary,
+        paddingHorizontal: 15,
+        paddingVertical: 8,
+        borderRadius: 20,
+    },
+    assignBtnText: { color: '#000', fontWeight: 'bold', fontSize: 12 }
 });
